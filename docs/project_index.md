@@ -13,3 +13,7 @@ the plotting command generates draft PNG/PDF/SVG diagnostics with provenance.
 - [Current results](current_results.md)
 - [Experiment log](experiment_log.md)
 - [Figure index](figure_index.md)
+
+## Version1.1 native method
+
+Generic fixed-coordinate input, arbitrary time points and feature dimension, optional count targets, native joint fitting and reserved-cell evaluation. See [method guide](native_reconstruction.md), `configs/native.json`, `native_data.py`, `native.py`, `native_evaluate.py` and `native_plot.py`.

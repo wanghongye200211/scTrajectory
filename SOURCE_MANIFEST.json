@@ -1,36 +1,47 @@
 {
-  "scope": "Byte-identical existing physics; new portable stage orchestration around it",
+  "scope": "Shared physics computation is unchanged; source layout reformatted for readability. Both origin and packaged hashes are recorded.",
   "upstream_reference": "https://github.com/BasisResearch/wasserstein-residuals",
   "files": [
     {
       "bundled": "src/stitching_reconstruction/physics/distribution_metrics.py",
       "origin_relative_to_line": "code/ustitch/src/distribution_metrics.py",
-      "sha256": "7fe8dc9902a9a71994003d7752b1bfe37d3aed8e093818f90b61c72e16f67536",
-      "byte_identical": true
+      "sha256": "abe2d4aabe747d0d22078ad8c9461dfe30655f217c5550881a6286c2f20a5e21",
+      "byte_identical": false,
+      "origin_sha256": "7fe8dc9902a9a71994003d7752b1bfe37d3aed8e093818f90b61c72e16f67536",
+      "syntax_equivalent_to_origin": true
     },
     {
       "bundled": "src/stitching_reconstruction/physics/experimental.py",
       "origin_relative_to_line": "code/ustitch/src/experimental.py",
-      "sha256": "b59d5e7be593d4aa7166d493b6803ea8725284768e13de564a2032a85c26c0be",
-      "byte_identical": true
+      "sha256": "720da5a34a67b47d41cb70a81e7e3de895cfc147fcdaf3e401ff2d3b14004167",
+      "byte_identical": false,
+      "origin_sha256": "b59d5e7be593d4aa7166d493b6803ea8725284768e13de564a2032a85c26c0be",
+      "syntax_equivalent_to_origin": true
     },
     {
       "bundled": "src/stitching_reconstruction/physics/mass_control.py",
       "origin_relative_to_line": "code/ustitch/src/mass_control.py",
-      "sha256": "f713a1cf3d541e277089951c9484886711b43cb2049e5db1c784b10c6f65ab3b",
-      "byte_identical": true
+      "sha256": "e357afc6c51e3e3acec0686df349df9804772ce0d57befa7560b5dd4c4816596",
+      "byte_identical": false,
+      "origin_sha256": "f713a1cf3d541e277089951c9484886711b43cb2049e5db1c784b10c6f65ab3b",
+      "syntax_equivalent_to_origin": true
     },
     {
       "bundled": "src/stitching_reconstruction/physics/model.py",
       "origin_relative_to_line": "code/ustitch/src/model.py",
-      "sha256": "749dc243780ebabb485a2de650f7d7336162f7b3e0c26adaf6cfc10686eaac8c",
-      "byte_identical": true
+      "sha256": "d3daf196700e52751ff8b80c9e4e4f1e33e773a67a66073e5105e9b7c3c2509b",
+      "byte_identical": false,
+      "origin_sha256": "749dc243780ebabb485a2de650f7d7336162f7b3e0c26adaf6cfc10686eaac8c",
+      "syntax_equivalent_to_origin": true
     },
     {
       "bundled": "src/stitching_reconstruction/physics/shape_losses.py",
       "origin_relative_to_line": "code/ustitch/src/shape_losses.py",
-      "sha256": "21e8112cd3bed93ccccad41cc22d4e51552c4409e764e9df7a2a9352065c1d38",
-      "byte_identical": true
+      "sha256": "9f9b264e21ddfe6f38a5fc3cbdb00b16c54aa2a096915b6d97940b5b14941575",
+      "byte_identical": false,
+      "origin_sha256": "21e8112cd3bed93ccccad41cc22d4e51552c4409e764e9df7a2a9352065c1d38",
+      "syntax_equivalent_to_origin": true
     }
-  ]
+  ],
+  "prior_public_commit": "aea86f20b0d74d31406244738a3ef77d210fc10e"
 }

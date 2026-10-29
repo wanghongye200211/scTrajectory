@@ -1,0 +1,16 @@
+{
+  "version": "1.1.0",
+  "unit_tests": {
+    "passed": 17,
+    "original_contracts": 10,
+    "native_contracts": 7
+  },
+  "core_module_syntax_equivalence": "PASS (5 shared physics modules)",
+  "wheel_independent_import": "PASS",
+  "generic_2d_five_time_mps_pipeline": "PASS (20 updates, native evaluation and plots)",
+  "generic_1d_irregular_time_external_counts_pipeline": "PASS (CPU fit, evaluation and plots)",
+  "existing_native_checkpoint_field_max_absolute_difference": 0.0,
+  "existing_native_initialization_arrays_match": true,
+  "data_and_model_files_in_release": false,
+  "absolute_machine_paths_in_method_code": false
+}

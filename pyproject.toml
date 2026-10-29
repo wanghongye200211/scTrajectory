@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sctrajectory"
-version = "1.0.0"
+version = "1.1.0"
 description = "Single-cell trajectory reconstruction with population transport and local growth"
 readme = "README.md"
 requires-python = ">=3.9"

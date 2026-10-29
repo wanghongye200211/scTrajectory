@@ -8,9 +8,39 @@ It extends the trajectory/KDE residual approach of
 [Stitching](https://github.com/BasisResearch/wasserstein-residuals).
 
 **中文：单细胞轨迹重构与局部生长动力学。**
+[通用原生重构方法与运行说明](docs/native_reconstruction.zh-CN.md) ·
 [中文方法与完整命令](docs/method_and_usage.zh-CN.md) ·
 [Current results](docs/current_results.md) ·
 [Verification record](VERIFIED_RUN.md)
+
+## Native reconstruction workflow (v1.1)
+
+This is a dataset-independent method: input fixed coordinates, time labels and
+optional count targets, then jointly fit population paths, free particle masses
+and structured dynamics. The native workflow selects checkpoints from the
+directly fitted density and total mass. It supports any number of observed time
+points, irregular intervals and one or more feature dimensions.
+
+```bash
+sctrajectory prepare-native --input input.npz --output outputs/data/cells
+sctrajectory all-native --data outputs/data/cells --output-root outputs \
+  --run cells_native --steps 12000 --particles 96 --nodes 33 \
+  --config configs/native.json --device mps
+```
+
+`input.npz` contains `X[cells, features]` and physical `time[cells]`.
+Optional `count_times`/`counts` specify one count per time. Optional training,
+validation and evaluation row arrays preserve an existing partition. Without
+them, preparation creates disjoint within-time 80/10/10 cell splits.
+
+The reports include per-time direct count errors, full-dimensional native KDE
+distribution metrics and observed/fitted density plots. Both the selected and
+last-step models are saved. Read the [method, equations, API map and complete
+examples](docs/native_reconstruction.md) before using your own data.
+
+Use `--device cpu` explicitly without Apple MPS. A 20-step synthetic example
+is provided in the method guide. Cell-level data and trained weights are kept
+outside the source repository.
 
 ## What it does
 
@@ -78,7 +108,7 @@ sctrajectory train --data ./outputs/data/cells --output-root ./outputs \
 rollout loss and richer time features. Both use consecutive visible-time OT
 initialization; the extra OT teacher is not measured lineage information.
 
-## Reconstruct, then validate the frozen field
+## Optional frozen-field and held-time workflow
 
 ```bash
 CHECKPOINT=./outputs/models/cells_baseline/selected.pt
@@ -102,7 +132,7 @@ held-time interpolation, not independent biological velocity truth.
 | `configs/` | Smoke-test settings and trajectory constraints |
 | `tests/test_contracts.py` | Mathematical and pipeline contracts |
 | `scripts/verify_delivery.py` | Optional replay against an existing research workspace |
-| `SOURCE_MANIFEST.json` | Provenance of unchanged core physics modules |
+| `SOURCE_MANIFEST.json` | Origin/packaged hashes and syntax-equivalent shared physics |
 | `docs/` | Equations, commands, results and project records |
 
 Outputs are separated into `data`, `models`, `results`, `logs` and

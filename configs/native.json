@@ -1,0 +1,16 @@
+{
+  "mass_weight": 20.0,
+  "velocity_weight": 1.0,
+  "growth_residual_weight": 1.0,
+  "growth_penalty": 0.01,
+  "growth_variance_penalty": 0.01,
+  "residual_floor": 0.05,
+  "residual_alpha": 0.5,
+  "support_weight": 1.0,
+  "ess_weight": 2.0,
+  "ess_fraction": 0.2,
+  "interval_batch": 8,
+  "data_batch_per_time": 64,
+  "checkpoint_every": 500,
+  "selection_mass_weight": 0.1
+}

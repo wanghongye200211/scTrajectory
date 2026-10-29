@@ -1,5 +1,7 @@
 # Current experimental evidence
 
+Version1.1 adds the generic [native reconstruction method](native_reconstruction.md), whose endpoint is directly fitted density and count at all observed times. The tables below are preserved historical held-time/field-integration experiments, with a different evaluation endpoint.
+
 Status as of **2026-10-08**: preliminary, one pilot model seed per dataset.
 The enhanced recipe was selected using visible-time validation before these
 held-time results were evaluated. These datasets were previously used for

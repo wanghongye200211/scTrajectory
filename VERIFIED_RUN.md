@@ -1,8 +1,7 @@
 # Verification record — 2026-10-08
 
 The initial scTrajectory code derives from the independently packaged unbalanced
-Stitching reconstruction workflow. Five core physics/metric files retain their
-recorded SHA-256 hashes in `SOURCE_MANIFEST.json`.
+Stitching reconstruction workflow. The original five core physics/metric file hashes are retained as provenance in `SOURCE_MANIFEST.json`; version1.1 also records the readable packaged sources.
 
 - Ten mathematical/pipeline tests passed.
 - `baseline` and `time_rollout` each completed a 20-update MPS synthetic smoke fit,
@@ -29,3 +28,15 @@ Original frozen GSE75748 checkpoint SHA-256:
 The original data, checkpoints and local audit records are maintained separately.
 The repository provides synthetic reproduction and sealed-axis/checkpoint import
 commands; it does not redistribute the cell-level data or pretrained weights.
+
+## 2026-10-29 — Generic native workflow, version1.1
+
+- All 17 mathematical/pipeline tests passed, including the original 10 contracts.
+- An independently installed wheel completed generic five-time, two-dimensional preparation, 20 MPS updates, native evaluation and plotting.
+- Irregular physical times, seven-dimensional inputs, externally supplied counts, split preservation and split-overlap rejection are covered by tests.
+- A one-dimensional CPU example with irregular times and external counts completed training, evaluation and plotting.
+- The public loader replayed an existing real-data native checkpoint with exactly equal field outputs; its initialized paths, masses, grid and bandwidth also matched the research initialization.
+- The five shared physics modules retain identical syntax trees after readability formatting. The source manifest records both original and packaged hashes.
+- A wheel was built and imported independently of the source checkout. Runtime data and checkpoints are excluded from Git.
+
+The native method is selected on directly optimized KDE shape and total mass. Independent field rollout is a separate workflow. No real-data training was repeated for this code publication.
