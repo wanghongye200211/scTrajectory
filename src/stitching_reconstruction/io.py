@@ -43,13 +43,20 @@ def device(name):
         raise RuntimeError(
             "MPS requested but unavailable; no silent CPU fallback. Use --device cpu explicitly for a smoke test."
         )
+    dev = torch.device(name)
+    if dev.type == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError(
+            "CUDA requested but unavailable. Use CUDA-enabled PyTorch on a server with a visible GPU."
+        )
     torch.set_num_threads(2)
-    return torch.device(name)
+    return dev
 
 
 def synchronize(dev):
     if str(dev) == "mps":
         torch.mps.synchronize()
+    elif torch.device(dev).type == "cuda":
+        torch.cuda.synchronize(dev)
 
 
 def tensor(x, dev):
@@ -92,6 +99,7 @@ def fresh(path):
 def load_model(path, dev):
     from .physics.shape_losses import ShapeStitching
     from .physics.experimental import FlexibleStitching
+    from .physics.second_order import SecondOrderStitching
 
     # These local project checkpoints include NumPy initialization arrays.
     cp = torch.load(path, map_location="cpu", weights_only=False)
@@ -100,7 +108,12 @@ def load_model(path, dev):
         cfg.get("model_family") == "native_stitching"
         or "log_masses" in cp["state_dict"]
     ):
-        model = FlexibleStitching(
+        model_type = (
+            SecondOrderStitching
+            if cfg.get("dynamics_order", 1) == 2
+            else FlexibleStitching
+        )
+        model = model_type(
             i["x"], i["lm"], i["grid"], i["bw"], i["obs"], i["targets"], cfg
         )
     else:

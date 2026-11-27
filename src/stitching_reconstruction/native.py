@@ -1,8 +1,8 @@
 """Jointly fit a native density path, free particle masses and structured fields.
 
 This is the direct-reconstruction workflow. Checkpoint selection measures the
-optimized Gaussian mixture and its total mass at observed times. It does not
-integrate the learned field to obtain the reconstruction or selection score.
+optimized Gaussian mixture and its total mass at observed times. During
+training, an optional auxiliary supervises mass from the integrated field.
 """
 
 from pathlib import Path
@@ -30,7 +30,12 @@ from .io import (
 )
 from .native_data import load_native
 from .physics.experimental import FlexibleStitching, configuration, loss
+from .physics.mass_control import integrate
+from .physics.second_order import SecondOrderStitching, integrate_phase
 from .train import initialize
+
+
+THREE_INTERVAL_MASS_MODES = ("terminal", "all_endpoints", "reset_endpoints")
 
 
 def make_model(initial, config, seed):
@@ -40,7 +45,12 @@ def make_model(initial, config, seed):
     not change the starting parameters of the potential or growth network.
     """
     torch.manual_seed(seed)
-    model = FlexibleStitching(
+    model_type = (
+        SecondOrderStitching
+        if config.get("dynamics_order", 1) == 2
+        else FlexibleStitching
+    )
+    model = model_type(
         initial["x"],
         initial["lm"],
         initial["grid"],
@@ -113,6 +123,108 @@ def native_validation(
     )
 
 
+def _inverse_endpoint_exposure(observation_count, horizon):
+    """Weight follow-up observations equally in expectation over window starts."""
+    window_count = observation_count - horizon
+    appearances = np.convolve(np.ones(window_count), np.ones(horizon))
+    return window_count / ((observation_count - 1) * appearances)
+
+
+def mass_rollout_loss(
+    model,
+    observed_indices,
+    start,
+    horizon,
+    steps_per_interval,
+    *,
+    mode="terminal",
+    endpoint_weights=None,
+):
+    """Score rollout log-mass at the terminal or all observed endpoints."""
+    if mode not in THREE_INTERVAL_MASS_MODES:
+        raise ValueError(f"Unknown mass rollout mode: {mode!r}")
+    grid_index = observed_indices[start]
+    positions = model.trajectories[grid_index : grid_index + 1].detach()
+    log_masses = model.log_masses[grid_index : grid_index + 1].detach()
+    velocity = None
+    if isinstance(model, SecondOrderStitching):
+        velocity = model.node_velocities[grid_index : grid_index + 1].detach()
+    end = start + horizon
+    errors = []
+    for interval in range(start, end):
+        if mode == "reset_endpoints" and interval > start:
+            grid_index = observed_indices[interval]
+            positions = model.trajectories[grid_index : grid_index + 1].detach()
+            log_masses = model.log_masses[grid_index : grid_index + 1].detach()
+            if velocity is not None:
+                velocity = model.node_velocities[grid_index : grid_index + 1].detach()
+        t0 = model.observed_times[interval : interval + 1]
+        t1 = model.observed_times[interval + 1 : interval + 2]
+        if velocity is None:
+            positions, log_masses = integrate(
+                model, positions, log_masses, t0, t1, steps_per_interval
+            )
+        else:
+            positions, velocity, log_masses = integrate_phase(
+                model, positions, velocity, log_masses, t0, t1, steps_per_interval
+            )
+        if mode != "terminal":
+            log_total = torch.logsumexp(log_masses, dim=-1)
+            errors.append((log_total[0] - model.count_logmass[interval + 1]).square())
+    if mode != "terminal":
+        errors = torch.stack(errors)
+        if endpoint_weights is None:
+            endpoint_weights = errors.new_tensor(
+                _inverse_endpoint_exposure(len(model.observed_times), horizon)
+            )
+        return (endpoint_weights[start:end] * errors).sum()
+    log_total = torch.logsumexp(log_masses, dim=-1)
+    return (log_total[0] - model.count_logmass[end]).square()
+
+
+def _restore_warm_start(model, path, initial, native_sha256):
+    path = Path(path).expanduser().resolve(strict=True)
+    saved = torch.load(path, map_location="cpu", weights_only=False)
+    bound_hash = saved.get("portable_metadata", {}).get("native_sha256")
+    if bound_hash != native_sha256:
+        raise ValueError("Warm-start checkpoint is not bound to these prepared data.")
+    model_keys = (
+        "model_family",
+        "hard_mass",
+        "learn_bandwidth",
+        "growth_mode",
+        "interaction",
+        "direct",
+    )
+    if any(saved["config"].get(key) != model.cfg[key] for key in model_keys):
+        raise ValueError("Warm-start checkpoint uses an incompatible native model.")
+    if saved["config"].get("dynamics_order", 1) != model.cfg.get("dynamics_order", 1):
+        raise ValueError("Warm-start checkpoint uses a different dynamics order.")
+    for key in ("grid", "obs", "targets"):
+        if not np.array_equal(saved["initial"][key], initial[key]):
+            raise ValueError(f"Warm-start checkpoint has incompatible {key}.")
+    weights = saved["state_dict"]
+    for name in ("grid", "observed_times", "count_logmass", "initial_bandwidth"):
+        if name not in weights or not torch.equal(weights[name], getattr(model, name)):
+            raise ValueError(f"Warm-start checkpoint has incompatible {name}.")
+    try:
+        model.load_state_dict(weights, strict=True)
+    except RuntimeError as exc:
+        raise ValueError(
+            "Warm-start checkpoint tensors do not match the requested model and particle count."
+        ) from exc
+    initial["x"] = model.trajectories.detach().numpy().copy()
+    initial["lm"] = model.log_masses.detach().numpy().copy()
+    return dict(
+        source_checkpoint=str(path),
+        source_checkpoint_sha256=digest(path),
+        source_step=saved["step"],
+        native_sha256=native_sha256,
+        optimizer_reset=True,
+        scheduler_reset=True,
+    )
+
+
 def fit_native(
     data,
     output_root,
@@ -123,14 +235,18 @@ def fit_native(
     seed=20261029,
     devname="mps",
     config_path=None,
+    start_checkpoint=None,
 ):
     """Fit all observed times and save selected/final checkpoints separately.
 
     Parameters are optimized jointly: particle positions, log masses, scalar
     potential, symmetric interaction, entropy coefficient and local growth.
     The fixed-bandwidth KDE, residual loss and mass penalty are shared with
-    the core Stitching implementation. ``config_path`` overrides documented
-    loss weights and minibatch sizes; it never changes the selection endpoint.
+    the core Stitching implementation. ``config_path`` can enable mass rollout
+    losses with one- or three-interval horizons. Checkpoint selection
+    continues to use the directly reconstructed mixture. ``start_checkpoint``
+    initializes the model from a compatible portable checkpoint with a fresh
+    optimizer and scheduler.
     """
     if steps < 1 or particles < 2 or nodes < 2:
         raise ValueError("steps >= 1, particles >= 2 and nodes >= 2 are required.")
@@ -141,7 +257,14 @@ def fit_native(
     fresh(paths["models"] / "selected.pt")
 
     config = configuration("fixed")
-    config.update(checkpoint_every=500, selection_mass_weight=0.1)
+    config.update(
+        checkpoint_every=500,
+        selection_mass_weight=0.1,
+        rollout_mass_weight_1=0.0,
+        rollout_mass_weight_3=0.0,
+        rollout_mass_every=4,
+        rollout_mass_steps=4,
+    )
     if config_path:
         from .io import read_json
 
@@ -161,12 +284,26 @@ def fit_native(
             "interval_batch",
             "data_batch_per_time",
             "selection_mass_weight",
+            "rollout_mass_weight_1",
+            "rollout_mass_weight_3",
+            "rollout_mass_every",
+            "rollout_mass_steps",
+            "rollout_mass_three_mode",
+            "dynamics_order",
+            "damping",
+            "acceleration_weight",
         }
         if not set(overrides) <= allowed:
             raise ValueError(
                 f"Unsupported native config keys: {set(overrides) - allowed}"
             )
         for name, value in overrides.items():
+            if name == "rollout_mass_three_mode":
+                if value not in THREE_INTERVAL_MASS_MODES:
+                    raise ValueError(
+                        f"{name} must be one of {', '.join(THREE_INTERVAL_MASS_MODES)}."
+                    )
+                continue
             if (
                 not isinstance(value, (float, int))
                 or not np.isfinite(value)
@@ -174,7 +311,26 @@ def fit_native(
             ):
                 raise ValueError(f"Expected a nonnegative finite value for {name}.")
         config.update(overrides)
-    for name in ("checkpoint_every", "interval_batch", "data_batch_per_time"):
+    order = config.get("dynamics_order", 1)
+    if isinstance(order, bool) or order not in (1, 2):
+        raise ValueError("dynamics_order must be 1 or 2.")
+    if order == 2:
+        config.setdefault("damping", 1.0)
+        config.setdefault("acceleration_weight", 1.0)
+        if config["acceleration_weight"] <= 0 or config["velocity_weight"] <= 0:
+            raise ValueError(
+                "Second-order kinematic and acceleration weights must be positive."
+            )
+    elif "damping" in config or "acceleration_weight" in config:
+        raise ValueError("damping and acceleration_weight require dynamics_order 2.")
+    three_interval_mode = config.get("rollout_mass_three_mode", "terminal")
+    for name in (
+        "checkpoint_every",
+        "interval_batch",
+        "data_batch_per_time",
+        "rollout_mass_every",
+        "rollout_mass_steps",
+    ):
         if config[name] < 1 or int(config[name]) != config[name]:
             raise ValueError(f"{name} must be a positive integer.")
         config[name] = int(config[name])
@@ -186,6 +342,19 @@ def fit_native(
         raise ValueError(
             "Residual fractions or ESS fraction are outside their valid range."
         )
+    rollout_weights = {
+        horizon: config[f"rollout_mass_weight_{horizon}"]
+        for horizon in (1, 3)
+        if config[f"rollout_mass_weight_{horizon}"] > 0
+    }
+    for horizon in rollout_weights:
+        if len(prepared["observed_times"]) <= horizon:
+            raise ValueError(
+                f"rollout_mass_weight_{horizon} requires at least "
+                f"{horizon + 1} observed times."
+            )
+    if rollout_weights and steps < config["rollout_mass_every"]:
+        raise ValueError("Enabled mass rollout cadence exceeds the training steps.")
     config.update(
         model_family="native_stitching",
         hard_mass=False,
@@ -200,7 +369,13 @@ def fit_native(
 
     start_initialization = time.monotonic()
     initial, _ = initialize(prepared, particles, nodes, seed)
-    model = make_model(initial, config, seed).to(dev)
+    model = make_model(initial, config, seed)
+    warm_start = None
+    if start_checkpoint is not None:
+        warm_start = _restore_warm_start(
+            model, start_checkpoint, initial, metadata["native_sha256"]
+        )
+    model.to(dev)
     coordinates = prepared["x"]
     times = prepared["time"]
     observed = initial["obs"]
@@ -250,6 +425,7 @@ def fit_native(
 
     protocol = dict(
         mode="all_time_native_reconstruction",
+        dynamics_order=int(order),
         config=config,
         native_sha256=metadata["native_sha256"],
         source_hashes=source_hashes(),
@@ -263,6 +439,34 @@ def fit_native(
         mmd_bandwidth_squared=kernel_scale,
         evaluation_scope="Final evaluation cells are not read by the fitting or selection objective.",
     )
+    if warm_start is not None:
+        protocol["warm_start"] = warm_start
+    endpoint_weights = None
+    if rollout_weights:
+        start_state = (
+            "positions, velocities, and log masses"
+            if order == 2
+            else "positions and log masses"
+        )
+        protocol["rollout_mass"] = dict(
+            horizons=list(rollout_weights),
+            loss="Squared terminal log-total error versus the prepared count target",
+            initial_state=f"Detached fitted {start_state} at the starting observation",
+            start_sampling="Uniform over valid starts, separate RNG per horizon seeded by [seed, 101, horizon]",
+        )
+        if 3 in rollout_weights and three_interval_mode != "terminal":
+            weights = _inverse_endpoint_exposure(len(observed), 3)
+            endpoint_weights = tensor(weights, dev)
+            protocol["rollout_mass"].update(
+                loss="Squared log-total error versus the prepared count target at each scored endpoint",
+                three_interval_mode=three_interval_mode,
+                three_interval_reduction="Inverse appearance weights give each follow-up observation equal weight in expectation",
+                three_interval_endpoint_weights=weights.tolist(),
+            )
+            if three_interval_mode == "reset_endpoints":
+                protocol["rollout_mass"][
+                    "initial_state"
+                ] = f"Detached fitted {start_state} at each interval start"
     write_json(paths["results"] / "protocol.json", protocol)
     shutil.copytree(
         Path(__file__).parent,
@@ -316,6 +520,14 @@ def fit_native(
         optimizer, steps, eta_min=0.00015
     )
     rng = np.random.default_rng(seed + 100)
+    rollout_rng = {
+        horizon: np.random.default_rng([seed, 101, horizon])
+        for horizon in rollout_weights
+    }
+    rollout_totals = {
+        horizon: torch.zeros((), device=dev) for horizon in rollout_weights
+    }
+    rollout_samples = 0
     synchronize(dev)
     start_training = time.monotonic()
     validation = validate()
@@ -349,6 +561,21 @@ def fit_native(
             radius,
             kernel_scale,
         )
+        if rollout_weights and step % config["rollout_mass_every"] == 0:
+            for horizon, weight in rollout_weights.items():
+                start = int(rollout_rng[horizon].integers(len(observed) - horizon))
+                term = mass_rollout_loss(
+                    model,
+                    observed_indices,
+                    start,
+                    horizon,
+                    config["rollout_mass_steps"],
+                    mode=three_interval_mode if horizon == 3 else "terminal",
+                    endpoint_weights=endpoint_weights if horizon == 3 else None,
+                )
+                objective = objective + weight * term
+                rollout_totals[horizon] += term.detach()
+            rollout_samples += 1
         if not torch.isfinite(objective):
             raise FloatingPointError(f"Nonfinite objective at step {step}.")
         objective.backward()
@@ -359,12 +586,22 @@ def fit_native(
         schedule.step()
         if step == 1 or step % config["checkpoint_every"] == 0 or step == steps:
             validation = validate()
+            rollout_log = {}
+            if rollout_samples:
+                rollout_log["rollout_mass_samples"] = rollout_samples
+                for horizon, total in rollout_totals.items():
+                    rollout_log[f"rollout_mass_loss_{horizon}"] = float(
+                        total / rollout_samples
+                    )
+                    total.zero_()
+                rollout_samples = 0
             log(
                 dict(
                     step=step,
                     loss=float(objective.detach()),
                     gradient_norm=float(gradient_norm),
                     **{name: float(value.detach()) for name, value in terms.items()},
+                    **rollout_log,
                     **validation,
                 )
             )
@@ -378,6 +615,7 @@ def fit_native(
     report = dict(
         status="TRAINING_COMPLETE",
         mode="all_time_native_reconstruction",
+        dynamics_order=int(order),
         selected_step=best_step,
         final_step=steps,
         selection_score=best_score,
@@ -391,5 +629,7 @@ def fit_native(
         training_wall_seconds=time.monotonic() - start_training,
         initialization_seconds=initialization_seconds,
     )
+    if warm_start is not None:
+        report["warm_start"] = warm_start
     write_json(paths["results"] / "training.json", report)
     return report

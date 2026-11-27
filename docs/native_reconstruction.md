@@ -49,8 +49,77 @@ and the complete numerical loss are implemented in `physics/model.py` and
 
 The native workflow uses the `fixed` core configuration: free local growth,
 fixed bandwidth, potential, entropy and interaction. Consecutive-time OT gives
-an initial path. The original path and the fields then optimize jointly.
-There is no OT teacher or endpoint integration loss in this workflow.
+an initial path. The path and the fields then optimize jointly. Endpoint mass
+supervision is optional and disabled by default.
+
+Set `rollout_mass_weight_1` or `rollout_mass_weight_3` to penalize squared log
+total mass error after one or three observed intervals. `rollout_mass_every`
+and `rollout_mass_steps` control update cadence and Heun substeps per interval,
+respectively, and both default to 4. Three-interval mode `terminal` supervises
+the final endpoint. `all_endpoints` keeps the state continuous and supervises
+all three endpoints. `reset_endpoints` uses the same sampled windows and targets
+but starts each interval from a fitted state. Both all-endpoint modes weight
+each target inversely by its window coverage to equalize its expected weight.
+Fitted starts are detached and gradients flow through the integrated field.
+
+Use `--start-checkpoint` with `train-native` or `all-native` to branch from the
+weights of a fitted native checkpoint for the same prepared data. Each branch
+starts a fresh optimizer and learning rate schedule.
+
+The [continuous growth preset](../configs/native_continuous_growth.json)
+uses `all_endpoints`, eight Heun substeps per observed interval and one
+auxiliary update every four optimizer steps. It requires at least four
+observed times. Use it with `--config` in `train-native` or `all-native`.
+
+## Optional second-order dynamics
+
+The [second-order preset](../configs/native_second_order.json) sets
+`dynamics_order` to `2`, `damping` to `1.0` and `acceleration_weight` to `1.0`.
+The default native workflow uses first-order dynamics. In second-order mode,
+the fitted state at each knot includes position \(z_i\), velocity \(u_i\), and
+log mass \(\ell_i\). The structured field is interpreted as a force per unit
+mass \(F_\theta[\rho]\), with the equations
+
+\[
+\dot z_i=u_i,\qquad
+\dot u_i=F_\theta[\rho_t](t,z_i)-\gamma u_i,\qquad
+\dot\ell_i=g_\psi(t,z_i).
+\]
+
+Nonnegative `damping` fixes \(\gamma\) in inverse model-time units. The positive
+`acceleration_weight` scales the acceleration residual. The loss applies
+trapezoidal constraints for position, velocity and log mass using each knot
+interval's duration. The count and normalized shape losses also supervise this
+mode. The mass source carries the local particle velocity, so changing particle
+mass adds no recoil term to its acceleration. This is a nonconservative
+adaptation of the residual approach in [Wasserstein Residuals](https://arxiv.org/abs/2607.04738)
+and [Double-Stitch](https://arxiv.org/abs/2610.03679).
+
+```bash
+sctrajectory train-native --data outputs/data/cells --output-root outputs \
+  --run cells_second_order --steps 12000 --particles 96 --nodes 33 \
+  --seed 20261029 --config configs/native_second_order.json --device cpu
+```
+
+Use a checkpoint from the same dynamics order for `--start-checkpoint`.
+The following command independently rolls out a frozen checkpoint. It accepts
+either dynamics order and supports `cpu`, `mps` and `cuda`.
+
+```bash
+sctrajectory rollout-native --data outputs/data/cells --output-root outputs \
+  --run cells_second_order_rollout \
+  --checkpoint outputs/models/cells_second_order/selected.pt \
+  --device cpu --dtmax 0.05 --max-cells 256 --seed 20261029
+```
+
+The rollout starts from sampled observed cells at the first time, with equal
+initial weights. Use the same `--seed` and `--max-cells` for paired runs on the
+same prepared data. Second-order initial velocities are KDE-weighted averages
+of the fitted first-time knot velocities at those starting locations. Heun
+integration advances the state continuously without resets or projections. The
+command also repeats the rollout with half the maximum step size for a
+step-size sensitivity check. Native checkpoint selection remains based on the
+directly fitted density and count.
 
 ## Selection and evaluation
 
@@ -124,9 +193,10 @@ sctrajectory all-native --data outputs/data/cells --output-root outputs \
   --seed 20261029 --config configs/native.json --device mps
 ```
 
-Use `--device cpu` explicitly on a machine without Apple MPS. There is no silent
-device fallback. Outputs are separated into `models/`, `results/`, `logs/` and
-`figures/_drafts/`. Choose a fresh run name when repeating an experiment.
+Use `--device cuda` for training on a GPU server with CUDA-enabled PyTorch.
+Use `--device cpu` for CPU training. Native evaluation runs on CPU. Outputs are
+separated into `models/`, `results/`, `logs/` and `figures/_drafts/`. Choose a
+fresh run name when repeating an experiment.
 
 `selected.pt` is selected by the declared native validation criterion.
 `final.pt` always stores the last optimization step. Evaluate the last step

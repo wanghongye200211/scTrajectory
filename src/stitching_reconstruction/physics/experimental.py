@@ -199,6 +199,7 @@ def gaussian_mmd(x, lm, y, h, bw2):
 
 
 def loss(m, oi, y, targets, ids, noise, cfg, support, radius, bw2):
+    second_order = cfg.get("dynamics_order", 1) == 2
     xx, ll = m.trajectories[oi], m.log_masses[oi]
     nll = -m.log_prob(xx, ll, y).mean()
     mmd = (
@@ -232,20 +233,24 @@ def loss(m, oi, y, targets, ids, noise, cfg, support, radius, bw2):
     w = (1 - cfg["residual_floor"]) * a + cfg["residual_floor"] * a.mean(
         -1, keepdim=True
     )
-    cv = (w * (xd - 0.5 * (v0 + v1)).square().sum(-1)).sum(-1)
+    if not second_order:
+        cv = (w * (xd - 0.5 * (v0 + v1)).square().sum(-1)).sum(-1)
     cg = (w * (rate - 0.5 * (g0 + g1)).square()).sum(-1)
     xm, lmm = 0.5 * (x0 + x1), 0.5 * (l0 + l1)
     q = xm + m.bandwidth * noise
     vt, gt = m.induced_fields(xm, lmm, xd, rate, q)
     vf, gf = m.field(xm, lmm, 0.5 * (t0 + t1), q)
-    mv = (w * (vt - vf).square().sum(-1)).sum(-1)
+    if not second_order:
+        mv = (w * (vt - vf).square().sum(-1)).sum(-1)
     mg = (w * (gt - gf).square()).sum(-1)
     energy = (a * rate.square()).sum(-1)
     var = (rate - rate.mean(-1, keepdim=True)).square().mean(-1)
     alpha = cfg["residual_alpha"]
-    terms = torch.stack(
-        ((1 - alpha) * cv + alpha * mv, (1 - alpha) * cg + alpha * mg, energy, var), 1
-    )
+    if second_order:
+        motion, acceleration = m.transport_residuals(ids, dt, xd, v0, v1, w)
+    else:
+        motion = (1 - alpha) * cv + alpha * mv
+    terms = torch.stack((motion, (1 - alpha) * cg + alpha * mg, energy, var), 1)
     terms = (dt[:, None] * terms).mean(0) * (len(m.grid) - 1) / (m.grid[-1] - m.grid[0])
     sx, mask = support
     dist = (
@@ -267,6 +272,10 @@ def loss(m, oi, y, targets, ids, noise, cfg, support, radius, bw2):
     prior = (m.bandwidth.log() - m.initial_bandwidth.log()).square().mean()
     consistency = xx.new_zeros(())
     if cfg["consistency_weight"]:
+        if second_order:
+            raise ValueError(
+                "The first-order consistency loss requires first-order dynamics."
+            )
         # Differentiated one-step Heun rollout, endpoint identity pairing; tests
         # whether local residuals are sufficient. Uses sampled training intervals.
         xp = x0 + dt[:, None, None] * v0
@@ -295,11 +304,10 @@ def loss(m, oi, y, targets, ids, noise, cfg, support, radius, bw2):
         + cfg["bandwidth_prior"] * prior
         + cfg["consistency_weight"] * consistency
     )
-    return total, dict(
+    parts = dict(
         nll=nll,
         mmd=mmd,
         mass=mass,
-        velocity_residual=terms[0],
         growth_residual=terms[1],
         support=supp,
         ess_penalty=ep,
@@ -308,3 +316,12 @@ def loss(m, oi, y, targets, ids, noise, cfg, support, radius, bw2):
         entropy=m.entropy,
         consistency=consistency,
     )
+    if second_order:
+        acceleration = (
+            (dt * acceleration).mean() * (len(m.grid) - 1) / (m.grid[-1] - m.grid[0])
+        )
+        total = total + cfg["acceleration_weight"] * acceleration
+        parts.update(kinematic_residual=terms[0], acceleration_residual=acceleration)
+    else:
+        parts["velocity_residual"] = terms[0]
+    return total, parts

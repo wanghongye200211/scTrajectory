@@ -1,5 +1,5 @@
 {
-  "scope": "Shared physics computation is unchanged; source layout reformatted for readability. Both origin and packaged hashes are recorded.",
+  "scope": "Source and release provenance for the shared physics. The experimental module adds optional second-order residuals with the first-order baseline retained.",
   "upstream_reference": "https://github.com/BasisResearch/wasserstein-residuals",
   "files": [
     {
@@ -13,10 +13,11 @@
     {
       "bundled": "src/stitching_reconstruction/physics/experimental.py",
       "origin_relative_to_line": "code/ustitch/src/experimental.py",
-      "sha256": "720da5a34a67b47d41cb70a81e7e3de895cfc147fcdaf3e401ff2d3b14004167",
+      "sha256": "8931f92e21b94bc5ee8b0efc9db3f89b60b7d80198c6f63e68c658b5e3fa407e",
       "byte_identical": false,
       "origin_sha256": "b59d5e7be593d4aa7166d493b6803ea8725284768e13de564a2032a85c26c0be",
-      "syntax_equivalent_to_origin": true
+      "syntax_equivalent_to_origin": false,
+      "previous_packaged_sha256": "720da5a34a67b47d41cb70a81e7e3de895cfc147fcdaf3e401ff2d3b14004167"
     },
     {
       "bundled": "src/stitching_reconstruction/physics/mass_control.py",

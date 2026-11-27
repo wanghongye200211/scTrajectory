@@ -1,0 +1,5 @@
+{
+  "dynamics_order": 2,
+  "damping": 1.0,
+  "acceleration_weight": 1.0
+}

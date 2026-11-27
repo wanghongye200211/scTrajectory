@@ -38,9 +38,23 @@ distribution metrics and observed/fitted density plots. Both the selected and
 last-step models are saved. Read the [method, equations, API map and complete
 examples](docs/native_reconstruction.md) before using your own data.
 
-Use `--device cpu` explicitly without Apple MPS. A 20-step synthetic example
-is provided in the method guide. Cell-level data and trained weights are kept
-outside the source repository.
+Use `--device cuda` to train on a server with CUDA-enabled PyTorch, or `--device cpu`
+for CPU training. `CUDA_VISIBLE_DEVICES` selects the GPUs available to the process.
+A 20-step synthetic example is provided in the method guide. Cell-level data and
+trained weights are kept outside the source repository.
+
+For datasets with at least four observed times, the [continuous growth preset](configs/native_continuous_growth.json)
+adds mass supervision at all three endpoints of a continuous rollout window.
+Use `--config configs/native_continuous_growth.json` with `train-native` or
+`all-native`. The [continuation example](docs/native_reconstruction.zh-CN.md#连续生长监督预设)
+starts from an existing native checkpoint.
+
+The optional [second-order preset](configs/native_second_order.json) fits particle
+velocities alongside positions and log masses, with a damped acceleration law
+and local growth. Use `rollout-native` to evaluate either order from sampled
+cells at the first observed time. The [native guide](docs/native_reconstruction.md#optional-second-order-dynamics)
+has the training and rollout commands, and the [Chinese guide](docs/native_reconstruction.zh-CN.md#可选二阶动力学)
+explains the same workflow.
 
 ## What it does
 
@@ -71,8 +85,8 @@ sctrajectory --help
 ```
 
 Alternatively, install `requirements.txt` and use `bash run.sh`. Set `PYTHON` to
-the desired interpreter if needed. Use `--device cpu` explicitly on systems without
-MPS; there is no silent device fallback. CUDA has not been added to this release.
+the desired interpreter if needed. The requested training device must be
+available. The direct native evaluation runs on CPU.
 
 ## Synthetic example
 
@@ -132,7 +146,7 @@ held-time interpolation, not independent biological velocity truth.
 | `configs/` | Smoke-test settings and trajectory constraints |
 | `tests/test_contracts.py` | Mathematical and pipeline contracts |
 | `scripts/verify_delivery.py` | Optional replay against an existing research workspace |
-| `SOURCE_MANIFEST.json` | Origin/packaged hashes and syntax-equivalent shared physics |
+| `SOURCE_MANIFEST.json` | Shared physics source and release provenance |
 | `docs/` | Equations, commands, results and project records |
 
 Outputs are separated into `data`, `models`, `results`, `logs` and

@@ -38,7 +38,18 @@
 
 训练同时包含：细胞在归一化 KDE 下的负 log 似然、总质量误差、速度与生长
 残差、生长正则，以及支持域和有效样本量的软约束。所有参数共同更新。
-逐段 OT 只初始化路径；这个原生重构流程不使用额外 OT 教师或端点积分损失。
+逐段 OT 用于初始化路径。可在配置中启用额外的积分质量损失，默认权重为零。
+
+| 配置 | 含义 |
+|---|---|
+| `rollout_mass_weight_1`、`rollout_mass_weight_3` | 对一段或三段窗口使用平方对数总质量误差 |
+| `rollout_mass_every`、`rollout_mass_steps` | 辅助损失的更新间隔和每个观测区间的 Heun 子步数，默认均为 4 |
+| `rollout_mass_three_mode` | 默认 `terminal` 只监督末端。`all_endpoints` 连续推进并监督三个端点，`reset_endpoints` 对同一批窗口逐段重置，监督相同端点 |
+
+每个窗口从已拟合位置与质量出发，起点停止梯度。积分对子步内的位置、质量及场保留
+梯度。逐端点模式按观测日的窗口覆盖次数倒数加权，使每个观测日获得相同的期望总权重。
+`train-native` 和 `all-native` 的 `--start-checkpoint` 可加载同一封存数据的原生模型权重，
+并开启新的优化器与学习率调度，用于从同一拟合状态做配对续训。
 
 选模使用直接 KDE 的验证 SWD，加上指定权重的绝对 log 质量误差。
 独立积分诊断属于另外的工作流，不决定这个原生重构模型的选择。
@@ -83,9 +94,64 @@ sctrajectory all-native --data outputs/data/cells --output-root outputs \
   --seed 20261029 --config configs/native.json --device mps
 ```
 
-没有 Apple MPS 时显式使用 `--device cpu`。输入坐标的缩放由使用者在方法外
-确定，本代码不重新训练编码器或改变空间坐标。物理时间默认线性映射到
+GPU 服务器安装支持 CUDA 的 PyTorch 后，可用 `--device cuda` 训练。CPU 训练使用
+`--device cpu`。原生重构评估使用 CPU。输入坐标的缩放由使用者在方法外确定，
+本代码不重新训练编码器或改变空间坐标。物理时间默认线性映射到
 [0,4]，保留不等时间间隔的相对比例；输出表和图使用原始物理时间。
+
+### 连续生长监督预设
+
+[预设配置](../configs/native_continuous_growth.json)沿用 GSE114412 配对续训验证过的设置。每四个优化步抽取一个连续三段窗口，每段做八个 Heun 子步。窗口内连续推进位置和质量，并在三个观测端点用捕获计数约束积分总量。数据至少需要四个观测时点。
+
+下面的命令从同一数据的基线末步续训。粒子数、节点数与种子应和源检查点匹配。
+
+```bash
+sctrajectory train-native --data outputs/data/cells --output-root outputs \
+  --run cells_continuous_growth --steps 1200 --particles 96 --nodes 33 \
+  --seed 20261029 --start-checkpoint outputs/models/cells_native/final.pt \
+  --config configs/native_continuous_growth.json --device cuda
+```
+
+### 可选二阶动力学
+
+[二阶预设](../configs/native_second_order.json)设置 `dynamics_order` 为 `2`，
+`damping` 和 `acceleration_weight` 均为 `1.0`。原生流程默认使用一阶动力学。
+二阶模式在每个时间节点联合拟合位置 \(z_i\)、速度 \(u_i\) 和对数质量 \(\ell_i\)，
+将结构化场 \(F_\theta[\rho]\) 解释为单位质量受力。
+
+\[
+\dot z_i=u_i,\qquad
+\dot u_i=F_\theta[\rho_t](t,z_i)-\gamma u_i,\qquad
+\dot\ell_i=g_\psi(t,z_i).
+\]
+
+`damping` 为固定的非负阻尼系数 \(\gamma\)，单位为模型时间的倒数。
+`acceleration_weight` 为正，控制加速度残差的权重。位置、速度和对数质量按各自
+节点区间的长度施加梯形残差约束，数量和归一化分布仍参与训练。质量源沿用粒子局部
+速度，因此加速度方程没有额外的反冲项。该模式将
+[Wasserstein Residuals](https://arxiv.org/abs/2607.04738) 和
+[Double-Stitch](https://arxiv.org/abs/2610.03679) 的残差思路用于非守恒质量模型。
+
+```bash
+sctrajectory train-native --data outputs/data/cells --output-root outputs \
+  --run cells_second_order --steps 12000 --particles 96 --nodes 33 \
+  --seed 20261029 --config configs/native_second_order.json --device cpu
+```
+
+使用 `--start-checkpoint` 续训时，源模型和目标模型必须采用同一阶动力学。
+`rollout-native` 可对两种动力学的冻结检查点做独立推演，并支持 `cpu`、`mps` 和 `cuda`。
+
+```bash
+sctrajectory rollout-native --data outputs/data/cells --output-root outputs \
+  --run cells_second_order_rollout \
+  --checkpoint outputs/models/cells_second_order/selected.pt \
+  --device cpu --dtmax 0.05 --max-cells 256 --seed 20261029
+```
+
+独立推演从首个观测时点抽取细胞，以等权重初始化。同一份数据上做配对比较时，
+使用相同的 `--seed` 和 `--max-cells`。二阶模式将首个时间节点的已拟合速度按
+KDE 权重平均到起始细胞位置。Heun 积分连续推进全程，无重置或投影，并以减半的
+最大步长再积分一次以检查数值敏感性。原生选模仍依据直接拟合的密度和数量。
 
 ## 输出
 

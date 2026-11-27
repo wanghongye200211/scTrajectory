@@ -77,14 +77,35 @@ def main():
             d.add_argument("--particles", type=int, default=96)
             d.add_argument("--nodes", type=int, default=33)
             d.add_argument("--seed", type=int, default=20261029)
-            d.add_argument("--device", choices=("mps", "cpu"), default="mps")
+            d.add_argument("--device", choices=("mps", "cpu", "cuda"), default="mps")
             d.add_argument("--config", help="Optional native loss/config JSON")
+            d.add_argument(
+                "--start-checkpoint",
+                help="Initialize from a native checkpoint bound to the same data, with a fresh optimizer",
+            )
         if name != "train-native":
             d.add_argument("--samples", type=int, default=512)
             d.add_argument("--max-cells", type=int, default=512)
             d.add_argument("--no-plot", action="store_true")
         if name == "evaluate-native":
             d.add_argument("--checkpoint", required=True)
+    d = sub.add_parser(
+        "rollout-native",
+        help="Integrate a frozen native model from a real initial cohort",
+    )
+    d.add_argument("--checkpoint", required=True)
+    d.add_argument("--data", required=True)
+    d.add_argument("--output-root", required=True)
+    d.add_argument("--run", required=True)
+    d.add_argument("--device", choices=("mps", "cpu", "cuda"), default="cpu")
+    d.add_argument(
+        "--dtmax",
+        type=float,
+        default=0.025,
+        help="Coarse Heun step cap; reported rollout uses half this cap",
+    )
+    d.add_argument("--max-cells", type=int, default=128)
+    d.add_argument("--seed", type=int, default=20261029)
     for name in ("train", "all"):
         d = sub.add_parser(
             name,
@@ -160,6 +181,7 @@ def main():
             a.seed,
             a.device,
             a.config,
+            start_checkpoint=a.start_checkpoint,
         )
         if a.command == "all-native":
             from .native_evaluate import evaluate_native
@@ -188,6 +210,19 @@ def main():
             a.samples,
             a.max_cells,
             plot=not a.no_plot,
+        )
+    elif a.command == "rollout-native":
+        from .native_rollout import rollout_native
+
+        result = rollout_native(
+            a.checkpoint,
+            a.data,
+            a.output_root,
+            a.run,
+            a.device,
+            a.dtmax,
+            a.max_cells,
+            a.seed,
         )
     elif a.command == "prepare":
         data.prepare(a.input, a.output, a.holdout, a.seed, a.validation_fraction)

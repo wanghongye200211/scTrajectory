@@ -97,6 +97,10 @@ def import_checkpoint(checkpoint, protocol, data, output_root, run):
 
 @torch.no_grad()
 def trace(model, x, lm, times, dtmax):
+    if model.cfg.get("dynamics_order", 1) == 2:
+        raise ValueError(
+            "Second-order checkpoints require phase-space integration via rollout-native."
+        )
     times = np.asarray(times, float)
     if dtmax <= 0 or len(times) < 2 or np.any(np.diff(times) <= 0):
         raise ValueError("Strictly increasing times and positive dtmax required")

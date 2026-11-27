@@ -141,6 +141,7 @@ def evaluate_native(
     np.savez_compressed(prediction_path, **predictions)
     report = dict(
         status="NATIVE_RECONSTRUCTION_EVALUATED",
+        dynamics_order=int(saved["config"].get("dynamics_order", 1)),
         checkpoint_step=saved.get("step"),
         checkpoint_sha256=digest(checkpoint),
         native_sha256=metadata["native_sha256"],

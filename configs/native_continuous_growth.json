@@ -1,0 +1,7 @@
+{
+  "checkpoint_every": 400,
+  "rollout_mass_weight_3": 1.0,
+  "rollout_mass_every": 4,
+  "rollout_mass_steps": 8,
+  "rollout_mass_three_mode": "all_endpoints"
+}
